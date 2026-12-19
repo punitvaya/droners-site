@@ -104,7 +104,9 @@
   function boot() {
     if (ready) return ready;
     var kb = fetch("/assets/chat-kb.json").then(function (r) { return r.json(); }).then(function (j) { KB = j; }).catch(function () { KB = { industries: [], cities: [], faq: [], zones: [], steps: [], business: {} }; });
-    var st = fetch("/chat.php?status", { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : {}; })
+    // AI brain: the Cloudflare Worker's /chat (set in chat-kb.json), or chat.php on a PHP host
+    var st = kb.then(function () { return fetch(aiUrl() + (aiUrl() === "/chat.php" ? "?status" : ""), { headers: { Accept: "application/json" } }); })
+      .then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (j) { AI = !!j.ai; }).catch(function () { AI = false; });
     ready = Promise.all([kb, st]).then(function () {
       $(".as-fine").innerHTML = (AI ? "AI assistant. It can make mistakes; the team confirms every detail. " : "") + 'See our <a href="/privacy/">privacy note</a>.';
@@ -183,16 +185,27 @@
 
   // One reply, from the AI when it's available, otherwise from the guided assistant.
   // Lead flows always stay in the guided assistant so a half-typed phone number isn't lost.
+  function aiUrl() { return (KB && KB.business && KB.business.ai) || "/chat.php"; }
   function respond(text, voice) {
     busy = true;
     typing(true);
     var p;
     if (AI && !flow) {
-      p = fetch("/chat.php", {
+      p = fetch(aiUrl(), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, history: state.history, page: location.pathname, voice: voice })
       }).then(function (r) { return r.json(); }).then(function (j) {
-        if (j.reply && j.history) { state.history = j.history; save(); return { text: j.reply, chips: j.lead ? [] : (state.history.length <= 2 ? ["Get a quote", "Request a call back"] : []) }; }
+        if (j.reply && j.history) {
+          state.history = j.history; save();
+          var r = { text: j.reply, chips: j.lead ? [] : (state.history.length <= 2 ? ["Get a quote", "Request a call back"] : []) };
+          if (j.lead && typeof j.lead === "object") {   // the Worker hands the lead back; send it to the team like the forms do
+            var L = j.lead;
+            return postLead({ action: "lead", kind: L.kind, name: L.name, phone: L.phone, city: L.city, type: L.type || (L.kind === "callback" ? "Call-back request" : ""),
+                              date: L.date, email: L.email, message: "From the AI assistant" + (L.kind === "voice" ? " (voice call)" : "") + ":\n" + L.message, page: L.page || location.pathname })
+              .then(function (ok) { if (!ok) r.text += " (If you don't hear from us, please email " + (KB.business.email || "us") + ".)"; return r; });
+          }
+          return r;
+        }
         if (j.reply) { return { text: j.reply, chips: ["Request a call back"] }; }   // busy / limit
         if (j.mode === "guided") AI = false;
         return guided(text);
@@ -275,6 +288,8 @@
       return { text: "Hello! What would you like to shoot, and where?", chips: START_CHIPS };
     if (/\bthank|\bthx\b|dhanyavad|shukriya|\bgreat\b|\bok(ay)?\b|\bcool\b/.test(t))
       return { text: "Happy to help. Anything else about your shoot?", chips: ["Get a quote", "Request a call back"] };
+    if (/[\u0900-\u097F]/.test(raw) || lang === "hi-IN")
+      return { text: "माफ़ कीजिए, मैं यह ठीक से समझ नहीं पाई। मैं बता सकती हूँ कि हम क्या शूट करते हैं, परमिशन कैसे मिलती है, या हमारी टीम आपको कॉल कर सकती है।", chips: START_CHIPS };
     return { text: "I'm not sure about that one. I can tell you what we shoot, how pricing and permissions work, or have our team call you.", chips: START_CHIPS };
   }
 

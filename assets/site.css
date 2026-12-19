@@ -547,3 +547,8 @@ nav.top .links a.nav-fpv[aria-current]::after{transform:scaleX(1)}
 /* tap = full throttle */
 nav.top .links a.nav-fpv:active .pd{opacity:1}
 nav.top .links a.nav-fpv:active .pb{opacity:.3}
+/* bigger whoop on the pilot button */
+.fpv-quad{width:44px;height:44px;margin:-8px 0}
+.fpv-quad svg{width:44px;height:44px}
+.fpv-quad::before{top:15px;width:26px}
+.btn-fpv{gap:12px;padding-left:14px}
