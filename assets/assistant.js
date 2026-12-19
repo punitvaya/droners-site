@@ -49,7 +49,7 @@
         '<div class="as-orb" data-state="idle"><span class="as-orb-ring"></span><span class="as-orb-core">' + I.quad + '</span></div>' +
         '<p class="as-cstate" aria-live="polite">Connecting…</p>' +
         '<p class="as-caption"></p>' +
-        '<div class="as-lang" role="group" aria-label="Language"><button type="button" data-lang="en-IN" aria-pressed="true">English</button><button type="button" data-lang="hi-IN" aria-pressed="false">हिंदी</button></div>' +
+        '<div class="as-lang" role="group" aria-label="Language"><button type="button" data-lang="hi-IN" aria-pressed="true">हिंदी</button><button type="button" data-lang="en-IN" aria-pressed="false">English</button></div>' +
         '<div class="as-cbtns"><button class="as-talk" type="button" hidden>' + I.mic + '<span>Tap to talk</span></button>' +
           '<button class="as-end" type="button" aria-label="End call">' + I.end + '</button></div>' +
         '<p class="as-phone"></p>' +
@@ -352,7 +352,9 @@
   // ------------------------------------------------------------------ voice call
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   var synth = window.speechSynthesis;
-  var inCall = false, rec = null, lang = "en-IN", silent = 0;
+  var inCall = false, rec = null, silent = 0;
+  var lang = "hi-IN";   // calls start in Hindi; a visitor who picks English keeps it next time
+  try { if (localStorage.getItem("droners-call-lang") === "en-IN") lang = "en-IN"; } catch (e) {}
   var callv = $(".as-callv"), orb = $(".as-orb"), cstate = $(".as-cstate"), caption = $(".as-caption"), talk = $(".as-talk");
 
   function setCall(s, label) { orb.setAttribute("data-state", s); cstate.textContent = label; }
@@ -369,7 +371,7 @@
     callv.hidden = false;
     $(".as-h-call").setAttribute("aria-label", "End the voice call");
     caption.textContent = "";
-    setCall("speaking", "Droners assistant");
+    setCall("speaking", lang === "hi-IN" ? "Droners असिस्टेंट · बीच में बोल सकते हैं" : "Droners assistant · you can interrupt");
     var hello = lang === "hi-IN" ? "नमस्ते! मैं Droners की असिस्टेंट हूँ। आप किस तरह का FPV शूट प्लान कर रहे हैं?" : "Hi, this is the Droners assistant. What kind of FPV shoot are you planning?";
     say("bot", hello);
     speak(hello, listen);
@@ -378,19 +380,22 @@
     if (!inCall) return;
     inCall = false;
     try { rec && rec.abort(); } catch (e) {}
-    if (synth) synth.cancel();
-    if (player) { try { player.pause(); } catch (e) {} }
+    stopBarge(); turn++;
+    stopSpeaking();
     root.classList.remove("calling");
     callv.hidden = true;
     $(".as-h-call").setAttribute("aria-label", "Start a voice call");
     setChips(state.chips && state.chips.length ? state.chips : START_CHIPS);
   }
+  function syncLang() { root.querySelectorAll(".as-lang button").forEach(function (x) { x.setAttribute("aria-pressed", x.getAttribute("data-lang") === lang ? "true" : "false"); }); }
+  syncLang();
   $(".as-end").addEventListener("click", endCall);
   talk.addEventListener("click", function () { talk.hidden = true; silent = 0; listen(); });
   root.querySelectorAll(".as-lang button").forEach(function (b) {
     b.addEventListener("click", function () {
       lang = b.getAttribute("data-lang");
-      root.querySelectorAll(".as-lang button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+      try { localStorage.setItem("droners-call-lang", lang); } catch (e) {}
+      syncLang();
       if (inCall && orb.getAttribute("data-state") === "listening") { try { rec.abort(); } catch (e) {} setTimeout(listen, 150); }
     });
   });
@@ -446,12 +451,86 @@
       .catch(function () { if (!settled) { settled = true; clearTimeout(timer); fallback(); } });
   }
 
+  // Each spoken reply is one "turn". Interrupting bumps the turn so the old reply's callbacks do nothing.
+  var turn = 0, barge = null, bargeOff = false, pausing = false;
+  function stopSpeaking() {
+    if (synth) synth.cancel();
+    if (player) { pausing = true; try { player.pause(); } catch (e) {} pausing = false; }
+  }
+  // Some phones (iPhones especially) pause page audio when the mic opens. If that happens,
+  // switch interrupting off for this visit and carry on speaking.
+  function watchPlayer() {
+    if (!player || player._watched) return;
+    player._watched = true;
+    player.addEventListener("pause", function () {
+      if (pausing || player.ended || !barge || barge.on) return;
+      bargeOff = true; stopBarge();
+      player.play().catch(function () {});
+    });
+  }
   function speak(text, then) {
     var spoken = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
     if (/https?:\/\//.test(text)) spoken += lang === "hi-IN" ? " लिंक चैट में है।" : " I've put the link in the chat.";
     var wantLang = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
-    if (player && KB && KB.business && KB.business.tts) { if (synth) synth.cancel(); return cloudSpeak(spoken, wantLang, then, function () { browserSpeak(spoken, then); }); }
-    browserSpeak(spoken, then);
+    var id = ++turn;
+    var done = function () { if (id !== turn || !inCall) return; stopBarge(); setTimeout(function () { if (id === turn && inCall) then(); }, 150); };
+    startBarge(spoken, id);
+    if (player && KB && KB.business && KB.business.tts) { if (synth) synth.cancel(); return cloudSpeak(spoken, wantLang, done, function () { if (id === turn) browserSpeak(spoken, done); }); }
+    browserSpeak(spoken, done);
+  }
+
+  // Barge-in: while the assistant talks, keep the mic open. The speaker's own voice can leak into the mic,
+  // so it only counts as the caller interrupting when they say at least two words the assistant isn't saying.
+  function words(t) { return t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean); }
+  function stopBarge() { if (barge) { var b = barge; barge = null; try { b.rec.abort(); } catch (e) {} clearTimeout(b.quiet); } }
+  function startBarge(spoken, id) {
+    stopBarge();
+    if (!SR || !inCall || bargeOff) return;
+    watchPlayer();
+    var echo = {}; words(spoken).forEach(function (w) { echo[w] = 1; });
+    var b = { rec: new SR(), on: false, finalText: "", interim: "", quiet: 0 };
+    b.rec.lang = lang; b.rec.interimResults = true; b.rec.continuous = true; b.rec.maxAlternatives = 1;
+    b.rec.onresult = function (e) {
+      if (barge !== b) return;
+      var fin = "", inter = "";
+      for (var i = 0; i < e.results.length; i++) { if (e.results[i].isFinal) fin += e.results[i][0].transcript + " "; else inter += e.results[i][0].transcript; }
+      if (!b.on) {
+        var heard = words(fin + inter), fresh = heard.filter(function (w) { return !echo[w]; });
+        if (fresh.length < 2) return;                 // just the assistant's own voice, or a cough
+        b.on = true; turn++;                          // the reply that was playing is now cancelled
+        stopSpeaking();
+        setCall("listening", lang === "hi-IN" ? "सुन रही हूँ…" : "Listening…");
+      }
+      b.finalText = fin; b.interim = inter;
+      caption.textContent = (fin + inter).trim();
+      clearTimeout(b.quiet);                          // they've paused for a moment: treat that as the end of their turn
+      b.quiet = setTimeout(function () { try { b.rec.stop(); } catch (e) {} }, 1300);
+    };
+    b.rec.onerror = function () {};
+    b.rec.onend = function () {
+      if (barge !== b) return;
+      barge = null; clearTimeout(b.quiet);
+      if (!b.on) { if (id === turn && inCall) startBarge(spoken, id); return; }   // still talking: keep listening for an interruption
+      var said = (b.finalText + " " + b.interim).trim();
+      if (said) heardCaller(said); else listen();
+    };
+    barge = b;
+    try { b.rec.start(); } catch (e) { barge = null; }
+  }
+
+  // One thing the caller said: show it, think, answer out loud, then listen again.
+  function heardCaller(said) {
+    silent = 0;
+    caption.textContent = "";
+    say("user", said);
+    setCall("thinking", lang === "hi-IN" ? "सोच रही हूँ…" : "Thinking…");
+    respond(said, true).then(function (r) {
+      if (!inCall) { say("bot", r.text); setChips(r.chips); return; }
+      say("bot", r.text);
+      state.chips = r.chips; save();
+      setCall("speaking", lang === "hi-IN" ? "Droners असिस्टेंट · बीच में बोल सकते हैं" : "Droners assistant · you can interrupt");
+      speak(r.text, listen);
+    });
   }
   function browserSpeak(spoken, then) {
     if (!synth || !window.SpeechSynthesisUtterance) { setTimeout(function () { if (inCall) then(); }, 1200); return; }
@@ -470,6 +549,7 @@
 
   function listen() {
     if (!inCall) return;
+    stopBarge();
     try { rec && rec.abort(); } catch (e) {}
     rec = new SR();
     rec.lang = lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
@@ -494,17 +574,7 @@
         if (++silent >= 2) { setCall("idle", lang === "hi-IN" ? "बोलने के लिए टैप करें" : "Tap to talk when you're ready"); talk.hidden = false; return; }
         return listen();
       }
-      silent = 0;
-      caption.textContent = "";
-      say("user", said);
-      setCall("thinking", lang === "hi-IN" ? "सोच रही हूँ…" : "Thinking…");
-      respond(said, true).then(function (r) {
-        if (!inCall) { say("bot", r.text); setChips(r.chips); return; }
-        say("bot", r.text);
-        state.chips = r.chips; save();
-        setCall("speaking", "Droners assistant");
-        speak(r.text, listen);
-      });
+      heardCaller(said);
     };
     try { rec.start(); } catch (e) { setCall("idle", "Tap to talk"); talk.hidden = false; }
   }
