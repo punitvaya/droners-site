@@ -506,9 +506,10 @@ nav.top .links a.nav-fpv{position:relative;display:inline-flex;align-items:cente
 /* flight path that draws under the link */
 nav.top .links a.nav-fpv::after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:2px;border-radius:2px;
   background:linear-gradient(90deg,transparent,var(--accent));transform:scaleX(0);transform-origin:0 50%;transition:transform .25s var(--ease-out)}
-/* on the pilots page the quad stays airborne */
-nav.top .links a.nav-fpv[aria-current] .pb{animation:fpv-spin .9s linear infinite}
-nav.top .links a.nav-fpv[aria-current] .ccw .pb{animation-direction:reverse}
+/* always airborne: props spin, the quad hovers gently */
+.nav-quad{animation:fpv-hover 2.4s ease-in-out infinite alternate}
+nav.top .links a.nav-fpv .pb{animation:fpv-spin .7s linear infinite}
+nav.top .links a.nav-fpv .ccw .pb{animation-direction:reverse}
 nav.top .links a.nav-fpv[aria-current]::after{transform:scaleX(1)}
 @media (hover:hover) and (pointer:fine){
   nav.top .links a.nav-fpv:hover .nav-quad svg{transform:translate(2px,-2px) rotate(-10deg)}
@@ -518,7 +519,7 @@ nav.top .links a.nav-fpv[aria-current]::after{transform:scaleX(1)}
   nav.top .links a.nav-fpv:hover::after{transform:scaleX(1)}
 }
 @media (prefers-reduced-motion:reduce){
-  nav.top .links a.nav-fpv .pb,nav.top .links a.nav-fpv:hover .pb{animation:none}
+  .nav-quad,nav.top .links a.nav-fpv .pb,nav.top .links a.nav-fpv:hover .pb{animation:none}
   .nav-quad svg,nav.top .links a.nav-fpv::after{transition:none}
   nav.top .links a.nav-fpv:hover .nav-quad svg{transform:none}
 }
