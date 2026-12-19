@@ -76,7 +76,7 @@
         pre.disconnect();
         // Load the whole clip into memory: a blob is always seekable, even on servers without byte-range support.
         var big = matchMedia("(min-width: 701px)").matches;
-        var url = "/droners-site/assets/video/flythrough" + (big ? "" : "-sm") + ".mp4";
+        var url = "/assets/video/flythrough" + (big ? "" : "-sm") + ".mp4";
         var prime = function () { var pr = fv.play(); if (pr && pr.then) pr.then(function () { fv.pause(); }).catch(function () {}); };
         if (window.fetch && window.URL && URL.createObjectURL) {
           fetch(url).then(function (r) { if (!r.ok) throw r; return r.blob(); })
@@ -167,7 +167,7 @@
     document.body.insertBefore(box, document.body.firstChild);
     doc.classList.add("hasbg");
 
-    var target = document.getElementById("enquire") ? "#enquire" : "/droners-site/#enquire";
+    var target = document.getElementById("enquire") ? "#enquire" : "/#enquire";
     var chip = document.createElement("a");
     chip.className = "hud3d"; chip.href = target;
     chip.innerHTML = '<i></i><b data-k="clip"></b><b data-k="spd" class="w">SPD 000km/h</b><span class="w">Book your shoot →</span>';
@@ -175,7 +175,7 @@
     var chipClip = chip.querySelector('[data-k="clip"]'), chipSpd = chip.querySelector('[data-k="spd"]');
 
     var front = 0, current = null;
-    var src = function (n) { return stills ? "/droners-site/assets/video/" + n + ".jpg" : "/droners-site/assets/video/bg/" + n + (portrait ? "-p" : "") + ".mp4"; };
+    var src = function (n) { return stills ? "/assets/video/" + n + ".jpg" : "/assets/video/bg/" + n + (portrait ? "-p" : "") + ".mp4"; };
     function show(name) {
       if (name === current) return;
       current = name;

@@ -103,11 +103,11 @@
   // ------------------------------------------------------------------ data
   function boot() {
     if (ready) return ready;
-    var kb = fetch("/droners-site/assets/chat-kb.json").then(function (r) { return r.json(); }).then(function (j) { KB = j; }).catch(function () { KB = { industries: [], cities: [], faq: [], zones: [], steps: [], business: {} }; });
-    var st = fetch("/droners-site/chat.php?status", { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : {}; })
+    var kb = fetch("/assets/chat-kb.json").then(function (r) { return r.json(); }).then(function (j) { KB = j; }).catch(function () { KB = { industries: [], cities: [], faq: [], zones: [], steps: [], business: {} }; });
+    var st = fetch("/chat.php?status", { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : {}; })
       .then(function (j) { AI = !!j.ai; }).catch(function () { AI = false; });
     ready = Promise.all([kb, st]).then(function () {
-      $(".as-fine").innerHTML = (AI ? "AI assistant. It can make mistakes; the team confirms every detail. " : "") + 'See our <a href="/droners-site/privacy/">privacy note</a>.';
+      $(".as-fine").innerHTML = (AI ? "AI assistant. It can make mistakes; the team confirms every detail. " : "") + 'See our <a href="/privacy/">privacy note</a>.';
       var b = KB.business || {}, extra = "";
       if (b.phone) extra += '<a href="tel:' + esc(b.phone.replace(/\s/g, "")) + '">' + I.phone + "Call " + esc(b.phone) + "</a>";
       if (b.whatsapp) extra += '<a href="https://wa.me/' + esc(b.whatsapp) + '">' + I.wa + "WhatsApp</a>";
@@ -187,7 +187,7 @@
     typing(true);
     var p;
     if (AI && !flow) {
-      p = fetch("/droners-site/chat.php", {
+      p = fetch("/chat.php", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message: text, history: state.history, page: location.pathname, voice: voice })
       }).then(function (r) { return r.json(); }).then(function (j) {
@@ -323,7 +323,7 @@
     });
   }
   function postLead(p) {
-    return fetch("/droners-site/chat.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) })
+    return fetch("/chat.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) })
       .then(function (r) { return r.json(); }).then(function (j) { return !!j.ok; })
       .catch(function () {                       // no PHP assistant endpoint: fall back to the normal enquiry form
         var fd = new FormData();
