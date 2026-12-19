@@ -186,15 +186,37 @@
   // One reply, from the AI when it's available, otherwise from the guided assistant.
   // Lead flows always stay in the guided assistant so a half-typed phone number isn't lost.
   function aiUrl() { return (KB && KB.business && KB.business.ai) || "/chat.php"; }
-  function respond(text, voice) {
+  // onDelta (calls only): gets the reply as it's written, so the assistant can start speaking after the first sentence.
+  var canStream = !!(window.ReadableStream && window.TextDecoder && window.Response && "body" in Response.prototype);
+  function readReply(r, onDelta) {
+    if (!onDelta || !r.body || !/ndjson/.test(r.headers.get("Content-Type") || "")) return r.json();
+    var reader = r.body.getReader(), dec = new TextDecoder(), buf = "", end = null;
+    function line(l) {
+      if (!l.trim()) return;
+      var ev; try { ev = JSON.parse(l); } catch (e) { return; }
+      if (ev.t === "d") { try { onDelta(ev.v); } catch (e) {} }
+      else if (ev.t === "end") end = ev;
+    }
+    function pump() {
+      return reader.read().then(function (x) {
+        if (x.value) { buf += dec.decode(x.value, { stream: true }); var parts = buf.split("\n"); buf = parts.pop(); parts.forEach(line); }
+        if (!x.done) return pump();
+        line(buf);
+        if (!end) throw new Error("stream cut");
+        return end;
+      });
+    }
+    return pump();
+  }
+  function respond(text, voice, onDelta) {
     busy = true;
     typing(true);
-    var p;
+    var p, stream = !!(onDelta && canStream);
     if (AI && !flow) {
       p = fetch(aiUrl(), {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text, history: state.history, page: location.pathname, voice: voice })
-      }).then(function (r) { return r.json(); }).then(function (j) {
+        body: JSON.stringify({ message: text, history: state.history, page: location.pathname, voice: voice, stream: stream })
+      }).then(function (r) { return readReply(r, stream ? onDelta : null); }).then(function (j) {
         if (j.reply && j.history) {
           state.history = j.history; save();
           var r = { text: j.reply, chips: j.lead ? [] : (state.history.length <= 2 ? ["Get a quote", "Request a call back"] : []) };
@@ -432,23 +454,81 @@
     if (player) return;
     player = new Audio(); player.src = SILENT; player.play().catch(function () {});
   }
-  function cloudSpeak(spoken, want, then, fallback) {
+  // Fetch one sentence of cloud voice. Resolves to the audio, or null to use the browser voice instead.
+  function ttsFetch(text, want) {
     var url = KB && KB.business && KB.business.tts;
-    if (!url || !player) return fallback();
-    var settled = false, ctl = window.AbortController ? new AbortController() : null;
-    var timer = setTimeout(function () { if (!settled) { settled = true; if (ctl) ctl.abort(); fallback(); } }, 6000);
-    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: spoken, lang: want }), signal: ctl ? ctl.signal : undefined })
-      .then(function (r) { if (!r.ok) throw 0; return r.blob(); })
-      .then(function (b) {
-        if (settled) return; settled = true; clearTimeout(timer);
-        if (!inCall) return;
-        var src = URL.createObjectURL(b), done = false;
-        var fin = function () { if (done) return; done = true; URL.revokeObjectURL(src); if (inCall) then(); };
-        player.onended = fin; player.onerror = fin;
-        player.src = src;
-        player.play().catch(function () { done = true; URL.revokeObjectURL(src); fallback(); });
-      })
-      .catch(function () { if (!settled) { settled = true; clearTimeout(timer); fallback(); } });
+    if (!url || !player) return Promise.resolve(null);
+    return new Promise(function (res) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () { if (ctl) ctl.abort(); res(null); }, 6000);
+      fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: text, lang: want }), signal: ctl ? ctl.signal : undefined })
+        .then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+        .then(function (bl) { clearTimeout(timer); res(bl); })
+        .catch(function () { clearTimeout(timer); res(null); });
+    });
+  }
+  function playBlob(bl, text, next) {
+    var src = URL.createObjectURL(bl), done = false;
+    var fin = function () { if (done) return; done = true; URL.revokeObjectURL(src); next(); };
+    if (synth) synth.cancel();
+    player.onended = fin; player.onerror = fin;
+    player.src = src;
+    player.play().catch(function () { if (done) return; done = true; URL.revokeObjectURL(src); browserSpeak(text, next); });
+  }
+
+  // One spoken reply. Sentences are queued as they arrive from the AI; the voice for the next one is fetched
+  // while the current one plays, so the caller hears the answer start within a couple of seconds.
+  function speaker(onStart) {
+    var id = ++turn, buf = "", q = [], playing = false, finished = false, started = false, then = null, echo = {};
+    function live() { return id === turn && inCall; }
+    function push(t) {
+      t = t.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+      if (!/[\p{L}\p{N}]/u.test(t)) return;
+      words(t).forEach(function (w) { echo[w] = 1; });
+      q.push({ text: t, lang: /[ऀ-ॿ]/.test(t) ? "hi-IN" : lang });
+      pump();
+    }
+    function prefetch() { q.slice(0, 2).forEach(function (it) { if (!it.audio) it.audio = ttsFetch(it.text, it.lang); }); }
+    function pump() {
+      if (!live() || playing) return;
+      prefetch();
+      if (!q.length) {
+        if (finished) { stopBarge(); setTimeout(function () { if (live()) then(); }, 150); }
+        return;
+      }
+      var it = q.shift(); playing = true;
+      if (!started) { started = true; if (onStart) onStart(); startBarge(echo, id); }
+      prefetch();
+      var next = function () { playing = false; if (live()) pump(); };
+      it.audio.then(function (bl) {
+        if (!live()) return;
+        if (bl && player) playBlob(bl, it.text, next); else browserSpeak(it.text, next);
+      });
+    }
+    // Cut at a sentence end: the first piece as soon as it's a phrase long, later pieces in bigger chunks.
+    function cut() {
+      var first = !started && !q.length, re = /[.!?।,]+["'”’)]?(\s+|$)/g, m, at = -1, min = first ? 12 : 70;
+      while ((m = re.exec(buf))) {
+        var end = m.index + m[0].length, comma = m[0].charAt(0) === ",";
+        if (!/\s$/.test(m[0]) || (comma && (!first || end < 30))) continue;   // a comma only splits the opening phrase
+        if (end >= min) { at = end; break; }
+      }
+      if (at < 0) return;
+      push(buf.slice(0, at)); buf = buf.slice(at);
+      cut();
+    }
+    return {
+      feed: function (d) { if (!live()) return; buf += d; cut(); },
+      finish: function (full, cb) {
+        then = cb;
+        if (!live()) return;
+        if (!q.length && !started && !buf.trim()) push(full);   // nothing streamed: speak the whole reply
+        else if (buf.trim()) push(buf);
+        buf = "";
+        if (/https?:\/\//.test(full)) push(lang === "hi-IN" ? "लिंक चैट में है।" : "I've put the link in the chat.");
+        finished = true; pump();
+      }
+    };
   }
 
   // Each spoken reply is one "turn". Interrupting bumps the turn so the old reply's callbacks do nothing.
@@ -468,26 +548,16 @@
       player.play().catch(function () {});
     });
   }
-  function speak(text, then) {
-    var spoken = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
-    if (/https?:\/\//.test(text)) spoken += lang === "hi-IN" ? " लिंक चैट में है।" : " I've put the link in the chat.";
-    var wantLang = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
-    var id = ++turn;
-    var done = function () { if (id !== turn || !inCall) return; stopBarge(); setTimeout(function () { if (id === turn && inCall) then(); }, 150); };
-    startBarge(spoken, id);
-    if (player && KB && KB.business && KB.business.tts) { if (synth) synth.cancel(); return cloudSpeak(spoken, wantLang, done, function () { if (id === turn) browserSpeak(spoken, done); }); }
-    browserSpeak(spoken, done);
-  }
+  function speak(text, then) { speaker().finish(text, then); }
 
   // Barge-in: while the assistant talks, keep the mic open. The speaker's own voice can leak into the mic,
   // so it only counts as the caller interrupting when they say at least two words the assistant isn't saying.
   function words(t) { return t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean); }
   function stopBarge() { if (barge) { var b = barge; barge = null; try { b.rec.abort(); } catch (e) {} clearTimeout(b.quiet); } }
-  function startBarge(spoken, id) {
+  function startBarge(echo, id) {   // echo: the words the assistant is saying (it grows as the reply streams in)
     stopBarge();
     if (!SR || !inCall || bargeOff) return;
     watchPlayer();
-    var echo = {}; words(spoken).forEach(function (w) { echo[w] = 1; });
     var b = { rec: new SR(), on: false, finalText: "", interim: "", quiet: 0 };
     b.rec.lang = lang; b.rec.interimResults = true; b.rec.continuous = true; b.rec.maxAlternatives = 1;
     b.rec.onresult = function (e) {
@@ -505,14 +575,14 @@
       b.finalText = fin; b.interim = inter;
       caption.textContent = (fin + inter).trim();
       clearTimeout(b.quiet);                          // they've paused for a moment: treat that as the end of their turn
-      b.quiet = setTimeout(function () { try { b.rec.stop(); } catch (e) {} }, 1300);
+      b.quiet = setTimeout(function () { try { b.rec.stop(); } catch (e) {} }, 1000);
     };
     b.rec.onerror = function (e) { if (e.error === "audio-capture" && gateStream) gateGiveUp(); };
     startGate();
     b.rec.onend = function () {
       if (barge !== b) return;
       barge = null; clearTimeout(b.quiet);
-      if (!b.on) { if (id === turn && inCall) startBarge(spoken, id); return; }   // still talking: keep listening for an interruption
+      if (!b.on) { if (id === turn && inCall) startBarge(echo, id); return; }   // still talking: keep listening for an interruption
       var said = (b.finalText + " " + b.interim).trim();
       if (said && meaningful(said)) heardCaller(said); else listen();
     };
@@ -521,18 +591,22 @@
   }
 
   // One thing the caller said: show it, think, answer out loud, then listen again.
+  var pendingReply = Promise.resolve();
   function heardCaller(said) {
     silent = 0;
     caption.textContent = "";
     say("user", said);
     setCall("thinking", lang === "hi-IN" ? "सोच रही हूँ…" : "Thinking…");
-    respond(said, true).then(function (r) {
-      if (!inCall) { say("bot", r.text); setChips(r.chips); return; }
-      say("bot", r.text);
-      state.chips = r.chips; save();
-      setCall("speaking", lang === "hi-IN" ? "Droners असिस्टेंट · बीच में बोल सकते हैं" : "Droners assistant · you can interrupt");
-      speak(r.text, listen);
-    });
+    var sp = speaker(function () { setCall("speaking", lang === "hi-IN" ? "Droners असिस्टेंट · बीच में बोल सकते हैं" : "Droners assistant · you can interrupt"); });
+    // if the caller cut in while the last reply was still arriving, let that one finish first so the history stays in order
+    pendingReply = pendingReply.then(function () {
+      return respond(said, true, sp.feed).then(function (r) {
+        say("bot", r.text);
+        if (!inCall) { setChips(r.chips); return; }
+        state.chips = r.chips; save();
+        sp.finish(r.text, listen);
+      });
+    }).catch(function () {});
   }
   function browserSpeak(spoken, then) {
     if (!synth || !window.SpeechSynthesisUtterance) { setTimeout(function () { if (inCall) then(); }, 1200); return; }
