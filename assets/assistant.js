@@ -79,9 +79,9 @@
     chatBtn.focus({ preventScroll: true });
   }
   chatBtn.addEventListener("click", function () { open("chat"); });
-  $(".as-btn-call").addEventListener("click", function () { open("call"); });
+  $(".as-btn-call").addEventListener("click", function () { unlockAudio(); open("call"); });
   $(".as-h-close").addEventListener("click", close);
-  $(".as-h-call").addEventListener("click", function () { inCall ? endCall() : startCall(); });
+  $(".as-h-call").addEventListener("click", function () { if (!inCall) unlockAudio(); inCall ? endCall() : startCall(); });
   d.addEventListener("keydown", function (e) { if (e.key === "Escape" && root.classList.contains("open")) close(); });
   d.addEventListener("click", function (e) {   // any "Get a quote" style link can open the assistant with data-assist
     var t = e.target.closest && e.target.closest("[data-assist]");
@@ -349,6 +349,7 @@
       return;
     }
     inCall = true;
+    unlockAudio();
     root.classList.add("calling");
     callv.hidden = false;
     $(".as-h-call").setAttribute("aria-label", "End the voice call");
@@ -363,6 +364,7 @@
     inCall = false;
     try { rec && rec.abort(); } catch (e) {}
     if (synth) synth.cancel();
+    if (player) { try { player.pause(); } catch (e) {} }
     root.classList.remove("calling");
     callv.hidden = true;
     $(".as-h-call").setAttribute("aria-label", "Start a voice call");
@@ -404,10 +406,40 @@
     return pick;
   }
 
+  // Cloud voice: the same natural Hindi/English voice for every caller. Falls back to the browser voice if it fails.
+  var player = null, SILENT = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+  function unlockAudio() {   // must run inside the tap itself, or iPhones block the audio
+    if (player) return;
+    player = new Audio(); player.src = SILENT; player.play().catch(function () {});
+  }
+  function cloudSpeak(spoken, want, then, fallback) {
+    var url = KB && KB.business && KB.business.tts;
+    if (!url || !player) return fallback();
+    var settled = false, ctl = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () { if (!settled) { settled = true; if (ctl) ctl.abort(); fallback(); } }, 6000);
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: spoken, lang: want }), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (!r.ok) throw 0; return r.blob(); })
+      .then(function (b) {
+        if (settled) return; settled = true; clearTimeout(timer);
+        if (!inCall) return;
+        var src = URL.createObjectURL(b), done = false;
+        var fin = function () { if (done) return; done = true; URL.revokeObjectURL(src); if (inCall) then(); };
+        player.onended = fin; player.onerror = fin;
+        player.src = src;
+        player.play().catch(function () { done = true; URL.revokeObjectURL(src); fallback(); });
+      })
+      .catch(function () { if (!settled) { settled = true; clearTimeout(timer); fallback(); } });
+  }
+
   function speak(text, then) {
     var spoken = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
     if (/https?:\/\//.test(text)) spoken += lang === "hi-IN" ? " लिंक चैट में है।" : " I've put the link in the chat.";
-    if (!synth || !window.SpeechSynthesisUtterance) { setTimeout(then, 1200); return; }
+    var wantLang = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
+    if (player && KB && KB.business && KB.business.tts) { if (synth) synth.cancel(); return cloudSpeak(spoken, wantLang, then, function () { browserSpeak(spoken, then); }); }
+    browserSpeak(spoken, then);
+  }
+  function browserSpeak(spoken, then) {
+    if (!synth || !window.SpeechSynthesisUtterance) { setTimeout(function () { if (inCall) then(); }, 1200); return; }
     synth.cancel();
     var u = new SpeechSynthesisUtterance(spoken);
     var want = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
