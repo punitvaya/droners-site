@@ -378,6 +378,32 @@
     });
   });
 
+  // Pick the most natural voice the visitor's device has, not just the first match.
+  // Neural/cloud voices first (Edge "Swara Online (Natural)", Chrome "Google हिन्दी", Apple "Lekha (Premium/Enhanced)"),
+  // female voices preferred to match the assistant's persona ("सुन रही हूँ"), robotic local voices last.
+  var voiceCache = {};
+  if (synth && "onvoiceschanged" in synth) synth.onvoiceschanged = function () { voiceCache = {}; };
+  function bestVoice(want) {
+    if (voiceCache[want] !== undefined) return voiceCache[want];
+    var w = want.toLowerCase(), base = w.split("-")[0];
+    var all = synth.getVoices().filter(function (x) { return x.lang && x.lang.replace("_", "-").toLowerCase().split("-")[0] === base; });
+    function score(x) {
+      var n = (x.name + " " + (x.voiceURI || "")).toLowerCase(), l = x.lang.replace("_", "-").toLowerCase(), sc = 0;
+      if (l === w) sc += 40;
+      if (/natural|neural|online|wavenet|studio/.test(n)) sc += 60;
+      if (/premium/.test(n)) sc += 50; else if (/enhanced/.test(n)) sc += 40;
+      if (/google/.test(n)) sc += 35;
+      if (!x.localService) sc += 10;
+      if (/swara|neerja|lekha|kiyara|veena|kalpana|heera|female/.test(n)) sc += 15;
+      if (/compact|espeak|robot/.test(n)) sc -= 50;
+      return sc;
+    }
+    all.sort(function (a, b) { return score(b) - score(a); });
+    var pick = all[0] || null;
+    if (all.length) voiceCache[want] = pick;   // voices can arrive late; don't cache an empty list
+    return pick;
+  }
+
   function speak(text, then) {
     var spoken = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
     if (/https?:\/\//.test(text)) spoken += lang === "hi-IN" ? " लिंक चैट में है।" : " I've put the link in the chat.";
@@ -386,9 +412,9 @@
     var u = new SpeechSynthesisUtterance(spoken);
     var want = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
     u.lang = want;
-    var v = synth.getVoices().filter(function (x) { return x.lang && x.lang.replace("_", "-").toLowerCase() === want.toLowerCase(); })[0];
+    var v = bestVoice(want);
     if (v) u.voice = v;
-    u.rate = 1.02;
+    u.rate = want === "hi-IN" ? 0.96 : 1.02;   // Hindi sounds more natural a touch slower
     var done = false, fin = function () { if (!done) { done = true; if (inCall) then(); } };
     u.onend = fin; u.onerror = fin;
     setTimeout(fin, 2500 + spoken.length * 90);   // some browsers never fire onend

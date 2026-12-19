@@ -495,3 +495,30 @@ details summary{color:#fff}
   .btn-fpv:hover .fpv-quad svg{transform:none}
   .btn-fpv::after{display:none}
 }
+
+/* ---------------------------------------------------------------- menu link: mini FPV quad (desktop only; links are hidden on phones) */
+nav.top .links a.nav-fpv{position:relative;display:inline-flex;align-items:center;gap:6px}
+.nav-quad{display:inline-flex;width:17px;height:17px;flex:none}
+.nav-quad svg{width:17px;height:17px;display:block;transition:transform .25s var(--ease-out)}
+.nav-quad .ring{fill:rgba(255,255,255,.06);stroke:rgba(255,255,255,.3);stroke-width:.9}
+.nav-quad .pd{fill:rgba(255,255,255,.26);opacity:0;transition:opacity .2s var(--ease-out)}
+.nav-quad .pb{stroke:#fff;stroke-width:1.8;transform-box:fill-box;transform-origin:center}
+/* flight path that draws under the link */
+nav.top .links a.nav-fpv::after{content:"";position:absolute;left:0;right:0;bottom:-6px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--accent));transform:scaleX(0);transform-origin:0 50%;transition:transform .25s var(--ease-out)}
+/* on the pilots page the quad stays airborne */
+nav.top .links a.nav-fpv[aria-current] .pb{animation:fpv-spin .9s linear infinite}
+nav.top .links a.nav-fpv[aria-current] .ccw .pb{animation-direction:reverse}
+nav.top .links a.nav-fpv[aria-current]::after{transform:scaleX(1)}
+@media (hover:hover) and (pointer:fine){
+  nav.top .links a.nav-fpv:hover .nav-quad svg{transform:translate(2px,-2px) rotate(-10deg)}
+  nav.top .links a.nav-fpv:hover .pb{animation:fpv-spin .4s linear infinite;opacity:.3}
+  nav.top .links a.nav-fpv:hover .ccw .pb{animation-direction:reverse}
+  nav.top .links a.nav-fpv:hover .pd{opacity:1}
+  nav.top .links a.nav-fpv:hover::after{transform:scaleX(1)}
+}
+@media (prefers-reduced-motion:reduce){
+  nav.top .links a.nav-fpv .pb,nav.top .links a.nav-fpv:hover .pb{animation:none}
+  .nav-quad svg,nav.top .links a.nav-fpv::after{transition:none}
+  nav.top .links a.nav-fpv:hover .nav-quad svg{transform:none}
+}
