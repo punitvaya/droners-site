@@ -170,7 +170,7 @@
     var target = document.getElementById("enquire") ? "#enquire" : "/#enquire";
     var chip = document.createElement("a");
     chip.className = "hud3d"; chip.href = target;
-    chip.innerHTML = '<i></i><b data-k="clip"></b><b data-k="spd" class="w">SPD 000km/h</b><span class="w">Book your shoot →</span>';
+    chip.innerHTML = '<i></i><b data-k="clip"></b><b data-k="spd" class="w">SPD 000km/h</b><span class="w">' + (/^hi/.test(doc.lang) ? "अपना शूट बुक करें →" : "Book your shoot →") + '</span>';
     document.body.appendChild(chip);
     var chipClip = chip.querySelector('[data-k="clip"]'), chipSpd = chip.querySelector('[data-k="spd"]');
 

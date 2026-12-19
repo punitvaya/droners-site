@@ -161,7 +161,9 @@
     });
   }
   function greet() {
-    say("bot", "Hi! I'm the Droners assistant. I can help you plan an FPV drone shoot anywhere in India: hotels, weddings, property, factories, sports, films and more. What are you planning?");
+    say("bot", /^hi/.test(document.documentElement.lang)
+      ? "नमस्ते! मैं Droners की असिस्टेंट हूँ। भारत में कहीं भी FPV drone shoot plan करने में मदद कर सकती हूँ: hotels, शादियाँ, property, factories, sports, films और भी बहुत कुछ। आप क्या plan कर रहे हैं?"
+      : "Hi! I'm the Droners assistant. I can help you plan an FPV drone shoot anywhere in India: hotels, weddings, property, factories, sports, films and more. What are you planning?");
     setChips(START_CHIPS);
   }
 

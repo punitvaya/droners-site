@@ -552,3 +552,33 @@ nav.top .links a.nav-fpv:active .pb{opacity:.3}
 .fpv-quad svg{width:44px;height:44px}
 .fpv-quad::before{top:15px;width:26px}
 .btn-fpv{gap:12px;padding-left:14px}
+
+/* Language switch under the hero buttons, and Hindi text a touch looser */
+.langsw{margin:16px 0 0;font-size:14px}
+.langsw a{color:rgba(255,255,255,.78);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.3);padding-bottom:1px;transition:color .15s ease,border-color .15s ease}
+@media (hover:hover) and (pointer:fine){.langsw a:hover{color:#fff;border-color:#ff8a52}}
+html[lang^="hi"] body{line-height:1.7}
+html[lang^="hi"] h1,html[lang^="hi"] h2{line-height:1.25}
+
+/* Guides */
+.guide{padding-top:8px}
+.guide h1{font-size:clamp(30px,4.2vw,44px);letter-spacing:-.02em;line-height:1.15;margin:0 0 10px}
+.guide .crumbs{color:var(--ink2)}
+.guide .crumbs a{color:var(--ink2)}
+.guide-meta{font-size:14px;color:var(--ink2);margin:0 0 18px}
+.guide p.lead{color:var(--ink);font-size:19px;max-width:none;text-shadow:none;margin-bottom:22px}
+.toc{border:1px solid rgba(255,255,255,.12);border-radius:14px;padding:14px 20px;margin:0 0 8px;background:rgba(255,255,255,.03)}
+.toc ol{margin:0;padding-left:20px}
+.toc li{margin:4px 0}
+.toc a{color:var(--ink2);text-decoration:none}
+@media (hover:hover) and (pointer:fine){.toc a:hover{color:#ff8a52}}
+.guide h2{scroll-margin-top:90px}
+.guide ul,.guide ol{padding-left:22px}
+.guide li{margin:6px 0}
+.guide details{margin:8px 0}
+.sources li{font-size:14px;word-break:break-all}
+.guide-cta{margin:40px 0 8px}
+/* Desktop menu: labels stay on one line; the least-needed links drop out on narrower screens (Hindi labels are longer) */
+nav.top .links a{white-space:nowrap}
+@media (max-width:1180px) and (min-width:901px){nav.top .links .nav-reel{display:none}}
+@media (max-width:1040px) and (min-width:901px){html[lang^="hi"] nav.top .links .nav-how{display:none}}

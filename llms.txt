@@ -38,6 +38,17 @@ Contact: contact@droners.in
 - [FPV drone shoot in Indore](https://droners.in/fpv-drone-shoot-in-indore/)
 - [FPV drone shoot in Rishikesh](https://droners.in/fpv-drone-shoot-in-rishikesh/)
 
+## Guides
+
+- [Drone rules in India for video shoots](https://droners.in/guides/drone-rules-india-video-shoots/): Drone rules in India for video shoots: green, yellow and red zones, the Digital Sky map, UIN, the Remote Pilot Certificate, height limits and what to check.
+- [FPV drone vs normal camera drone](https://droners.in/guides/fpv-drone-vs-normal-drone/): FPV drone vs normal camera drone: what each does, which shots suit each, why cinewhoops work indoors and near people, and when to book both for one shoot.
+- [How to plan an FPV drone shot at an Indian wedding](https://droners.in/guides/plan-fpv-drone-shot-indian-wedding/): Plan an FPV drone shot at an Indian wedding: which functions suit it, the venue walk-through, timing and light, safety near guests, airport zones and reels.
+- [What decides the cost of an FPV drone shoot in India](https://droners.in/guides/fpv-drone-shoot-cost-factors/): What decides the cost of an FPV drone shoot in India: city and travel, airspace permission, indoor or outdoor, hours, takes, crew, editing, music and timelines.
+
+## In Hindi
+
+- [Droners हिंदी में](https://droners.in/hi/): the home, industry and city pages are also in Hindi under /hi/.
+
 ## For pilots
 
 - [Fly with Droners](https://droners.in/fly-with-droners/): FPV pilots can join the network to get paid shoots.
