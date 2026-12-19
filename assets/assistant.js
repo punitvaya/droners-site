@@ -380,7 +380,7 @@
     if (!inCall) return;
     inCall = false;
     try { rec && rec.abort(); } catch (e) {}
-    stopBarge(); turn++;
+    stopBarge(); turn++; stopGate(); gate.k = 3.2; gate.misses = 0;
     stopSpeaking();
     root.classList.remove("calling");
     callv.hidden = true;
@@ -481,7 +481,7 @@
 
   // Barge-in: while the assistant talks, keep the mic open. The speaker's own voice can leak into the mic,
   // so it only counts as the caller interrupting when they say at least two words the assistant isn't saying.
-  function words(t) { return t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean); }
+  function words(t) { return t.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean); }
   function stopBarge() { if (barge) { var b = barge; barge = null; try { b.rec.abort(); } catch (e) {} clearTimeout(b.quiet); } }
   function startBarge(spoken, id) {
     stopBarge();
@@ -496,7 +496,8 @@
       for (var i = 0; i < e.results.length; i++) { if (e.results[i].isFinal) fin += e.results[i][0].transcript + " "; else inter += e.results[i][0].transcript; }
       if (!b.on) {
         var heard = words(fin + inter), fresh = heard.filter(function (w) { return !echo[w]; });
-        if (fresh.length < 2) return;                 // just the assistant's own voice, or a cough
+        if (fresh.length < 2 || !meaningful(fresh.join(" "))) return;   // just the assistant's own voice, or a cough
+        if (gate.ok && gate.loudMs < 250) return;     // words, but not from someone close to the phone (TV, people nearby)
         b.on = true; turn++;                          // the reply that was playing is now cancelled
         stopSpeaking();
         setCall("listening", lang === "hi-IN" ? "सुन रही हूँ…" : "Listening…");
@@ -506,13 +507,14 @@
       clearTimeout(b.quiet);                          // they've paused for a moment: treat that as the end of their turn
       b.quiet = setTimeout(function () { try { b.rec.stop(); } catch (e) {} }, 1300);
     };
-    b.rec.onerror = function () {};
+    b.rec.onerror = function (e) { if (e.error === "audio-capture" && gateStream) gateGiveUp(); };
+    startGate();
     b.rec.onend = function () {
       if (barge !== b) return;
       barge = null; clearTimeout(b.quiet);
       if (!b.on) { if (id === turn && inCall) startBarge(spoken, id); return; }   // still talking: keep listening for an interruption
       var said = (b.finalText + " " + b.interim).trim();
-      if (said) heardCaller(said); else listen();
+      if (said && meaningful(said)) heardCaller(said); else listen();
     };
     barge = b;
     try { b.rec.start(); } catch (e) { barge = null; }
@@ -547,20 +549,78 @@
     synth.speak(u);
   }
 
+  // Voice gate: a second, noise-suppressed view of the mic tracks how loud the speech band is
+  // against the room's own background level. The caller, close to the phone, stands well above it;
+  // fans, traffic, a TV or people talking across the room don't. Speech recognition alone can't tell them apart.
+  var gate = { ok: false, floor: 0, voiced: 0, loudMs: 0, k: 3.2, misses: 0 }, gateStream = null, gateCtx = null, gateTimer = 0, gateFailed = false;
+  function startGate() {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (gateStream || gateFailed || !C || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    gateStream = "opening";
+    navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } }).then(function (st) {
+      if (!inCall) { st.getTracks().forEach(function (t) { t.stop(); }); gateStream = null; return; }
+      gateStream = st; gateCtx = new C();
+      var src = gateCtx.createMediaStreamSource(st);
+      var hp = gateCtx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 250;   // below this: hum, wind, traffic rumble
+      var lp = gateCtx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 3800;   // above this: hiss, clatter
+      var an = gateCtx.createAnalyser(); an.fftSize = 1024;
+      src.connect(hp); hp.connect(lp); lp.connect(an);
+      var buf = new Float32Array(an.fftSize), last = performance.now(), t0 = last;
+      gateTimer = setInterval(function () {
+        an.getFloatTimeDomainData(buf);
+        var sum = 0; for (var i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        var rms = Math.sqrt(sum / buf.length), now = performance.now(), dt = now - last; last = now;
+        var loud = gate.floor && rms > Math.max(gate.floor * gate.k, 0.004);
+        // background level: drops quickly to quieter moments, creeps up only while nobody is speaking
+        if (!gate.floor) gate.floor = rms || 0.0005;
+        else if (rms < gate.floor) gate.floor = gate.floor * 0.8 + rms * 0.2;
+        else if (!loud) gate.floor = gate.floor * 0.98 + rms * 0.02;
+        gate.floor = Math.max(gate.floor, 0.0005);
+        if (loud) { gate.voiced += dt; gate.loudMs += dt; } else gate.loudMs = Math.max(0, gate.loudMs - dt * 2);
+        if (!gate.ok && now - t0 > 700) gate.ok = true;
+      }, 40);
+    }).catch(function () { gateFailed = true; gateStream = null; });
+  }
+  function stopGate() {
+    clearInterval(gateTimer); gateTimer = 0; gate.ok = false; gate.floor = 0;
+    if (gateStream && gateStream.getTracks) gateStream.getTracks().forEach(function (t) { t.stop(); });
+    gateStream = null;
+    if (gateCtx) { try { gateCtx.close(); } catch (e) {} gateCtx = null; }
+  }
+  function gateGiveUp() { gateFailed = true; stopGate(); }   // the phone can't share the mic: carry on without it
+  // Filler and stray sounds the recogniser turns into words ("hmm", "uh", "आ") never count as the caller talking.
+  var FILLER = /^(?:h+m+|u+h+|u+m+|a+h+|e+r+|o+h+|हम्म+|हुम्?म*|अ+|आ+|उ+|ओ+|ऊ+|हं+|ह+)$/;
+  function meaningful(t) { return words(t).filter(function (w) { return !FILLER.test(w); }).length > 0; }
+  // Did this utterance come from someone close to the phone? Without the gate, trust the recogniser.
+  function nearVoice() {
+    if (!gate.ok) return true;
+    if (gate.voiced >= 280) { gate.misses = 0; return true; }
+    if (++gate.misses >= 2) { gate.misses = 0; gate.k = Math.max(2, gate.k - 0.5); return true; }   // a quiet caller: ease the gate
+    return false;
+  }
+
   function listen() {
     if (!inCall) return;
     stopBarge();
     try { rec && rec.abort(); } catch (e) {}
-    rec = new SR();
+    var me = rec = new SR();   // events from an older, aborted round are ignored below
     rec.lang = lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
     var finalText = "";
+    startGate(); gate.voiced = 0;
     setCall("listening", lang === "hi-IN" ? "सुन रही हूँ…" : "Listening…");
     rec.onresult = function (e) {
+      if (rec !== me) return;
       var s = "";
-      for (var i = e.resultIndex; i < e.results.length; i++) { s += e.results[i][0].transcript; if (e.results[i].isFinal) finalText += e.results[i][0].transcript; }
+      for (var i = e.resultIndex; i < e.results.length; i++) {
+        var alt = e.results[i][0];
+        s += alt.transcript;
+        // a final result the recogniser itself doubts (muffled, far away, half a word) is dropped
+        if (e.results[i].isFinal && !(alt.confidence > 0 && alt.confidence < 0.35)) finalText += alt.transcript;
+      }
       caption.textContent = s;
     };
     rec.onerror = function (e) {
+      if (e.error === "audio-capture" && gateStream) { gateGiveUp(); return; }   // onend restarts listening without the gate
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         endCall();
         say("bot", "I couldn't use your microphone. You can type here instead, or I can have the team call you.");
@@ -568,8 +628,9 @@
       }
     };
     rec.onend = function () {
-      if (!inCall) return;
+      if (!inCall || rec !== me) return;
       var said = finalText.trim();
+      if (said && (!meaningful(said) || !nearVoice())) { caption.textContent = ""; return listen(); }   // background noise, not the caller
       if (!said) {
         if (++silent >= 2) { setCall("idle", lang === "hi-IN" ? "बोलने के लिए टैप करें" : "Tap to talk when you're ready"); talk.hidden = false; return; }
         return listen();
