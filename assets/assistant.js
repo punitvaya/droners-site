@@ -1,0 +1,449 @@
+/* Droners assistant: chat + voice call, bottom-right on every page.
+   AI replies come from /chat.php when the Claude key is set up on the server;
+   otherwise (or if the server is busy) the guided assistant below answers from
+   /assets/chat-kb.json and still collects quotes and call-back requests. */
+(function () {
+  "use strict";
+  if (window.__dronersAssistant) return;
+  window.__dronersAssistant = true;
+
+  var d = document;
+  var KEY = "dr-assist-v1";
+  var KB = null, AI = false, ready = null;
+  var state = load();                 // {log:[{who,text}], history:[], ctx:{}, nudged}
+  var flow = null;                    // guided lead flow in progress
+  var busy = false;
+
+  // ------------------------------------------------------------------ icons
+  var I = {
+    chat: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>',
+    phone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5l2.6 3.3-1.5 2.4a12 12 0 0 0 7.1 7.1l2.4-1.5 3.3 2.6-1.1 3a2 2 0 0 1-2 1.1A17.5 17.5 0 0 1 2.5 6.6a2 2 0 0 1 1.1-2z"/></svg>',
+    close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    send: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 16-2-6z"/></svg>',
+    mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
+    end: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14.5c5-4.6 13-4.6 18 0l-2.3 2.6-3.4-1.3v-2.4a10 10 0 0 0-6.6 0v2.4L5.3 17z"/></svg>',
+    wa: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2z"/></svg>',
+    quad: '<svg viewBox="2 4 60 47" aria-hidden="true" class="gog"><path d="M18 18V9M46 18V9" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/><rect x="5" y="18" width="54" height="30" rx="11" fill="#fff" stroke="none"/><rect x="11" y="24" width="42" height="13" rx="6.5" fill="#16130f" stroke="none"/></svg>'
+  };
+
+  // ------------------------------------------------------------------ DOM
+  var root = el("div", "as");
+  root.innerHTML =
+    '<div class="as-nudge" hidden><button class="as-nudge-x" aria-label="Dismiss">' + I.close + '</button><p>Planning a shoot? Ask me anything, or talk to me.</p></div>' +
+    '<div class="as-launch">' +
+      '<button class="as-btn-call" type="button" aria-label="Talk to the Droners assistant by voice">' + I.phone + '</button>' +
+      '<button class="as-btn-chat" type="button" aria-haspopup="dialog" aria-expanded="false">' + I.chat + '<span>Ask Droners</span></button>' +
+    '</div>' +
+    '<section class="as-panel" role="dialog" aria-modal="false" aria-label="Droners assistant">' +
+      '<header class="as-head"><span class="as-av">' + I.quad + '</span><div class="as-id"><b>Droners assistant</b><small class="as-sub">Online · replies in seconds</small></div>' +
+        '<button class="as-hbtn as-h-call" type="button" aria-label="Start a voice call">' + I.phone + '</button>' +
+        '<button class="as-hbtn as-h-close" type="button" aria-label="Close">' + I.close + '</button></header>' +
+      '<div class="as-chat">' +
+        '<div class="as-log" role="log" aria-live="polite"></div>' +
+        '<div class="as-chips"></div>' +
+        '<form class="as-form"><label class="as-sr" for="as-in">Your message</label><input id="as-in" class="as-in" maxlength="1000" autocomplete="off" placeholder="Type your question…">' +
+          '<button class="as-send" type="submit" aria-label="Send">' + I.send + '</button></form>' +
+        '<p class="as-fine"></p>' +
+      '</div>' +
+      '<div class="as-callv" hidden>' +
+        '<div class="as-orb" data-state="idle"><span class="as-orb-ring"></span><span class="as-orb-core">' + I.quad + '</span></div>' +
+        '<p class="as-cstate" aria-live="polite">Connecting…</p>' +
+        '<p class="as-caption"></p>' +
+        '<div class="as-lang" role="group" aria-label="Language"><button type="button" data-lang="en-IN" aria-pressed="true">English</button><button type="button" data-lang="hi-IN" aria-pressed="false">हिंदी</button></div>' +
+        '<div class="as-cbtns"><button class="as-talk" type="button" hidden>' + I.mic + '<span>Tap to talk</span></button>' +
+          '<button class="as-end" type="button" aria-label="End call">' + I.end + '</button></div>' +
+        '<p class="as-phone"></p>' +
+      '</div>' +
+    '</section>';
+  d.body.appendChild(root);
+
+  var $ = function (s) { return root.querySelector(s); };
+  var panel = $(".as-panel"), log = $(".as-log"), chips = $(".as-chips"), input = $(".as-in"), chatBtn = $(".as-btn-chat");
+
+  // ------------------------------------------------------------------ open / close
+  function open(mode) {
+    stopNudge();
+    root.classList.add("open");
+    chatBtn.setAttribute("aria-expanded", "true");
+    boot().then(function () {
+      if (!state.log.length) greet();
+      else redraw();
+      if (mode === "call") startCall();
+      else if (matchMedia("(pointer:fine)").matches) input.focus();
+    });
+  }
+  function close() {
+    endCall();
+    root.classList.remove("open");
+    chatBtn.setAttribute("aria-expanded", "false");
+    chatBtn.focus({ preventScroll: true });
+  }
+  chatBtn.addEventListener("click", function () { open("chat"); });
+  $(".as-btn-call").addEventListener("click", function () { open("call"); });
+  $(".as-h-close").addEventListener("click", close);
+  $(".as-h-call").addEventListener("click", function () { inCall ? endCall() : startCall(); });
+  d.addEventListener("keydown", function (e) { if (e.key === "Escape" && root.classList.contains("open")) close(); });
+  d.addEventListener("click", function (e) {   // any "Get a quote" style link can open the assistant with data-assist
+    var t = e.target.closest && e.target.closest("[data-assist]");
+    if (t) { e.preventDefault(); open(t.getAttribute("data-assist") === "call" ? "call" : "chat"); }
+  });
+
+  // A gentle one-time nudge, only on the first page of a visit and only after a while.
+  var nudgeT = null;
+  if (!state.nudged) nudgeT = setTimeout(function () {
+    if (root.classList.contains("open")) return;
+    $(".as-nudge").hidden = false;
+    requestAnimationFrame(function () { root.classList.add("nudging"); });
+    state.nudged = true; save();
+  }, 14000);
+  function stopNudge() { clearTimeout(nudgeT); root.classList.remove("nudging"); $(".as-nudge").hidden = true; state.nudged = true; save(); }
+  $(".as-nudge-x").addEventListener("click", stopNudge);
+  $(".as-nudge p").addEventListener("click", function () { open("chat"); });
+
+  // ------------------------------------------------------------------ data
+  function boot() {
+    if (ready) return ready;
+    var kb = fetch("/droners-site/assets/chat-kb.json").then(function (r) { return r.json(); }).then(function (j) { KB = j; }).catch(function () { KB = { industries: [], cities: [], faq: [], zones: [], steps: [], business: {} }; });
+    var st = fetch("/droners-site/chat.php?status", { headers: { Accept: "application/json" } }).then(function (r) { return r.ok ? r.json() : {}; })
+      .then(function (j) { AI = !!j.ai; }).catch(function () { AI = false; });
+    ready = Promise.all([kb, st]).then(function () {
+      $(".as-fine").innerHTML = (AI ? "AI assistant. It can make mistakes; the team confirms every detail. " : "") + 'See our <a href="/droners-site/privacy/">privacy note</a>.';
+      var b = KB.business || {}, extra = "";
+      if (b.phone) extra += '<a href="tel:' + esc(b.phone.replace(/\s/g, "")) + '">' + I.phone + "Call " + esc(b.phone) + "</a>";
+      if (b.whatsapp) extra += '<a href="https://wa.me/' + esc(b.whatsapp) + '">' + I.wa + "WhatsApp</a>";
+      $(".as-phone").innerHTML = extra;
+    });
+    return ready;
+  }
+
+  function load() {
+    try { var s = JSON.parse(sessionStorage.getItem(KEY)); if (s && s.log) return s; } catch (e) {}
+    return { log: [], history: [], ctx: {}, nudged: false };
+  }
+  function save() {
+    try { sessionStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  // ------------------------------------------------------------------ chat log
+  function redraw() {
+    log.innerHTML = "";
+    state.log.forEach(function (m) { paint(m.who, m.text, true); });
+    setChips(state.chips || START_CHIPS);
+  }
+  function say(who, text) {
+    state.log.push({ who: who, text: text });
+    if (state.log.length > 80) state.log = state.log.slice(-80);
+    save();
+    paint(who, text);
+  }
+  function paint(who, text, instant) {
+    var b = el("div", "as-msg as-" + who + (instant ? "" : " as-new"));
+    b.innerHTML = linkify(esc(text)).replace(/\n/g, "<br>");
+    log.appendChild(b);
+    log.scrollTop = log.scrollHeight;
+  }
+  function typing(on) {
+    var t = log.querySelector(".as-typing");
+    if (on && !t) { t = el("div", "as-msg as-bot as-typing"); t.innerHTML = "<i></i><i></i><i></i>"; t.setAttribute("aria-label", "Typing"); log.appendChild(t); log.scrollTop = log.scrollHeight; }
+    if (!on && t) t.remove();
+  }
+  var START_CHIPS = ["Get a quote", "Request a call back", "What can you shoot?", "How much does it cost?", "Drone permissions", "I'm an FPV pilot"];
+  function setChips(list) {
+    state.chips = list || []; save();
+    chips.innerHTML = "";
+    (list || []).forEach(function (c) {
+      var b = el("button", "as-chip"); b.type = "button"; b.textContent = c;
+      b.addEventListener("click", function () { submit(c); });
+      chips.appendChild(b);
+    });
+  }
+  function greet() {
+    say("bot", "Hi! I'm the Droners assistant. I can help you plan an FPV drone shoot anywhere in India: hotels, weddings, property, factories, sports, films and more. What are you planning?");
+    setChips(START_CHIPS);
+  }
+
+  $(".as-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var v = input.value.trim();
+    if (!v) return;
+    input.value = "";
+    submit(v);
+  });
+
+  function submit(text) {
+    if (busy) return;
+    say("user", text);
+    setChips([]);
+    respond(text, false).then(function (r) {
+      say("bot", r.text);
+      setChips(r.chips);
+    });
+  }
+
+  // One reply, from the AI when it's available, otherwise from the guided assistant.
+  // Lead flows always stay in the guided assistant so a half-typed phone number isn't lost.
+  function respond(text, voice) {
+    busy = true;
+    typing(true);
+    var p;
+    if (AI && !flow) {
+      p = fetch("/droners-site/chat.php", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text, history: state.history, page: location.pathname, voice: voice })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j.reply && j.history) { state.history = j.history; save(); return { text: j.reply, chips: j.lead ? [] : (state.history.length <= 2 ? ["Get a quote", "Request a call back"] : []) }; }
+        if (j.reply) { return { text: j.reply, chips: ["Request a call back"] }; }   // busy / limit
+        if (j.mode === "guided") AI = false;
+        return guided(text);
+      }).catch(function () { return guided(text); });
+    } else {
+      p = new Promise(function (res) { setTimeout(function () { res(guided(text)); }, 380 + Math.random() * 300); });
+    }
+    return Promise.resolve(p).then(function (r) { typing(false); busy = false; return r; });
+  }
+
+  // ------------------------------------------------------------------ guided assistant
+  var CITY_ALIASES = { bangalore: "Bengaluru", bombay: "Mumbai", gurgaon: "Delhi NCR", gurugram: "Delhi NCR", noida: "Delhi NCR", delhi: "Delhi NCR", calcutta: "Kolkata", cochin: "Kochi", madras: "Chennai", ernakulam: "Kochi", mohali: "Chandigarh", "navi mumbai": "Mumbai", thane: "Mumbai" };
+
+  function findCity(t) {
+    var hit = null;
+    (KB.cities || []).forEach(function (c) { if (!hit && t.indexOf(c.name.toLowerCase()) > -1) hit = c; });
+    if (!hit) Object.keys(CITY_ALIASES).forEach(function (a) {
+      if (!hit && new RegExp("\\b" + a + "\\b").test(t)) hit = (KB.cities || []).filter(function (c) { return c.name === CITY_ALIASES[a]; })[0];
+    });
+    return hit;
+  }
+  function findIndustry(t) {
+    var best = null, score = 0;
+    (KB.industries || []).forEach(function (a) {
+      var s = 0;
+      (a.keywords || []).forEach(function (k) { if (t.indexOf(k) > -1) s += k.length; });
+      if (s > score) { score = s; best = a; }
+    });
+    return best;
+  }
+  function lc(x) { return /^[A-Z][a-z]/.test(x) ? x.charAt(0).toLowerCase() + x.slice(1) : x; }
+  function faq(q) { return ((KB.faq || []).filter(function (f) { return f.q === q; })[0] || {}).a || ""; }
+
+  function guided(raw) {
+    var t = " " + raw.toLowerCase().replace(/\s+/g, " ") + " ";
+    if (flow) return step(raw);
+    var city = findCity(t), ind = findIndustry(t);
+    if (city) state.ctx.city = city.name;
+    if (ind) state.ctx.type = ind.type;
+    save();
+
+    if (/call ?back|call me|phone call|ring me|baat kar|call kar|talk to (someone|a person|the team|team|a human|human)|speak to/.test(t))
+      return startFlow("callback");
+    if (/\bquote|\bbook\b|\bbooking|\bhire\b|enquir|inquir|interested|want (a|an|to) (shoot|fpv|book)/.test(t) && !/how much|cost|price/.test(t))
+      return startFlow("quote");
+    if (/\b(cost|costs|price|prices|pricing|rate|rates|charge|charges|kitna|kitne|budget|fee|fees|paisa|rupees|rs)\b|₹|how much/.test(t))
+      return { text: faq("How much does an FPV shoot cost?") + " Want me to take a few details for a quote?", chips: ["Get a quote", "Request a call back"] };
+    if (/permission|\blegal\b|allowed|\bdgca\b|digital ?sky|airspace|\bzones?\b|airport|no.?fly|\brules?\b|licen[cs]e/.test(t)) {
+      var z = (KB.zones || []).map(function (x) { return x.name + ": " + x.text; }).join("\n");
+      return { text: "We check the airspace for every location before we confirm a shoot.\n" + z + (city ? "\n\n" + city.name + ": " + city.airspace : ""), chips: ["Get a quote", "Which cities do you cover?"] };
+    }
+    if (/\bpilots?\b|\bjoin\b|\bapply\b|freelanc|career|work with you|\brpc\b/.test(t) && !/your pilot/.test(t))
+      return { text: KB.pilots.text + " Apply here: " + KB.pilots.url, chips: [] };
+    if (/\bai\b|real footage|your work|portfolio|\bsamples?\b|showreel|previous work|past work|generated/.test(t))
+      return { text: KB.ai_note, chips: ["Get a quote"] };
+    if (/what is fpv|fpv kya|first.person|what('s| is) an fpv|difference|normal drone/.test(t))
+      return { text: faq("What is an FPV drone shoot?"), chips: ["What can you shoot?", "Get a quote"] };
+    if (/\bsafe|\bsafety\b|\bcrash|accident|insur/.test(t))
+      return { text: faq("Is it safe indoors and near people?"), chips: ["Get a quote"] };
+    if (/how (does it|do you) work|process|steps|kaise/.test(t))
+      return { text: (KB.steps || []).map(function (s, i) { return (i + 1) + ". " + s.title + ": " + s.text; }).join("\n"), chips: ["Get a quote"] };
+    if (/\bemail|whatsapp|\bcontact|phone number|your number|\baddress\b/.test(t)) {
+      var b = KB.business, c = "You can email " + b.email + ".";
+      if (b.phone) c += " Call " + b.phone + ".";
+      if (b.whatsapp) c += " WhatsApp: https://wa.me/" + b.whatsapp;
+      return { text: c + " Or I can arrange a call from the team.", chips: ["Request a call back"] };
+    }
+    if (/which cities|what cities|where do you|\bcities\b|\blocations\b|\bcover\b/.test(t) && !city)
+      return { text: "We have city pages for " + (KB.cities || []).map(function (c) { return c.name; }).join(", ") + ". " + KB.other_cities, chips: ["Get a quote"] };
+    if (/what can you|what do you shoot|services|industries|what all/.test(t) && !ind)
+      return { text: "We fly FPV shoots for " + (KB.industries || []).map(function (a) { return a.name.toLowerCase(); }).join(", ") + ". Tell me what you're planning and I'll suggest shots.", chips: ["Hotels & resorts", "Events & weddings", "Real estate", "Factories & industry"] };
+    if (ind) {
+      var txt = ind.summary + " Popular shots: " + ind.shots.slice(0, 4).map(lc).join(", ") + ". More here: " + ind.url;
+      if (city) txt += "\nAnd yes, we plan shoots in " + city.name + ".";
+      return { text: txt, chips: ["Get a quote", "How much does it cost?", "Request a call back"] };
+    }
+    if (city)
+      return { text: "Yes, we plan FPV shoots in " + city.name + ". Popular there: " + city.ideas.map(lc).join(", ") + ". " + city.airspace + " More: " + city.url, chips: ["Get a quote", "Request a call back"] };
+    if (/^ ?(hi|hii+|hello|hey|namaste|namaskar|hola|good (morning|evening|afternoon))\b/.test(t))
+      return { text: "Hello! What would you like to shoot, and where?", chips: START_CHIPS };
+    if (/\bthank|\bthx\b|dhanyavad|shukriya|\bgreat\b|\bok(ay)?\b|\bcool\b/.test(t))
+      return { text: "Happy to help. Anything else about your shoot?", chips: ["Get a quote", "Request a call back"] };
+    return { text: "I'm not sure about that one. I can tell you what we shoot, how pricing and permissions work, or have our team call you.", chips: START_CHIPS };
+  }
+
+  // Lead flows: quote and call-back, one question at a time.
+  var FLOWS = {
+    quote: [["name", "Great, let's get you a quote. What's your name?"], ["phone", "Thanks, {name}. What's your phone or WhatsApp number?"],
+            ["city", "Where is the shoot? A city or venue is fine."], ["type", "What are you shooting?"], ["date", "Do you have a date in mind?"]],
+    callback: [["name", "Sure, our team can call you. What's your name?"], ["phone", "Thanks, {name}. Which number should we call?"],
+               ["city", "Which city is the shoot in?"], ["time", "When is a good time to call?"]]
+  };
+  function startFlow(kind) {
+    flow = { kind: kind, i: 0, data: { city: state.ctx.city || "", type: state.ctx.type || "" } };
+    return ask();
+  }
+  function ask() {
+    var steps = FLOWS[flow.kind];
+    while (flow.i < steps.length && flow.data[steps[flow.i][0]]) flow.i++;   // skip what we already know
+    if (flow.i >= steps.length) return finish();
+    var s = steps[flow.i], chipsFor = { type: (KB.industries || []).map(function (a) { return a.type; }).concat(["Something else"]),
+      date: ["Flexible", "This month", "Next month"], time: ["Now", "Morning", "Afternoon", "Evening"] };
+    return { text: s[1].replace("{name}", flow.data.name || ""), chips: (chipsFor[s[0]] || []).concat(["Cancel"]) };
+  }
+  function step(raw) {
+    var v = raw.trim();
+    if (/^(cancel|stop|exit|no thanks|nevermind|never mind)$/i.test(v)) { flow = null; return { text: "No problem. Anything else I can help with?", chips: START_CHIPS }; }
+    var key = FLOWS[flow.kind][flow.i][0];
+    if (key === "phone") {
+      var digits = v.replace(/\D/g, "").replace(/^91(?=\d{10}$)/, "").replace(/^0(?=\d{10}$)/, "");
+      if (digits.length < 10) return { text: "That doesn't look like a full phone number. Could you type it again, with all 10 digits?", chips: ["Cancel"] };
+    }
+    if (key === "name" && v.length > 60) return { text: "Just your name is enough. What should we call you?", chips: ["Cancel"] };
+    flow.data[key] = v.slice(0, 200);
+    flow.i++;
+    return ask();
+  }
+  function finish() {
+    var f = flow, data = f.data; flow = null;
+    var lines = state.log.filter(function (m) { return m.who === "user"; }).slice(-8).map(function (m) { return "- " + m.text; }).join("\n");
+    var payload = { action: "lead", kind: f.kind === "callback" ? "callback" : (inCall ? "voice" : "chat"), name: data.name, phone: data.phone, city: data.city,
+      type: data.type || (f.kind === "callback" ? "Call-back request" : ""), date: data.date || "",
+      message: (data.time ? "Best time to call: " + data.time + "\n" : "") + "From the assistant. Visitor said:\n" + lines, page: location.pathname };
+    return postLead(payload).then(function (ok) {
+      if (!ok) return { text: "Sorry, that didn't go through. Please use the form on this page, or email " + (KB.business.email || "us") + ".", chips: [] };
+      return { text: f.kind === "callback"
+        ? "Done, " + data.name + ". Our team will call you on " + data.phone + (data.time ? " (" + data.time.toLowerCase() + ")" : "") + ". Anything else?"
+        : "Thanks, " + data.name + "! We've got your details and will come back with a pilot and a quote on " + data.phone + ". Anything else?", chips: ["What can you shoot?", "Drone permissions"] };
+    });
+  }
+  function postLead(p) {
+    return fetch("/droners-site/chat.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) })
+      .then(function (r) { return r.json(); }).then(function (j) { return !!j.ok; })
+      .catch(function () {                       // no PHP assistant endpoint: fall back to the normal enquiry form
+        var fd = new FormData();
+        fd.append("kind", "client"); fd.append("name", p.name); fd.append("phone", p.phone); fd.append("city", p.city || "Not given");
+        fd.append("type", p.type || "Something else"); fd.append("date", p.date); fd.append("message", p.message);
+        return Promise.reject(new Error("no form endpoint")).then(function (r) { return r.ok; }).catch(function () { return false; });
+      });
+  }
+
+  // ------------------------------------------------------------------ voice call
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var synth = window.speechSynthesis;
+  var inCall = false, rec = null, lang = "en-IN", silent = 0;
+  var callv = $(".as-callv"), orb = $(".as-orb"), cstate = $(".as-cstate"), caption = $(".as-caption"), talk = $(".as-talk");
+
+  function setCall(s, label) { orb.setAttribute("data-state", s); cstate.textContent = label; }
+
+  function startCall() {
+    if (!SR) {
+      say("bot", "Voice calls work in Chrome, Edge and Safari. I can have our team phone you instead.");
+      var r = startFlow("callback"); say("bot", r.text); setChips(r.chips);
+      return;
+    }
+    inCall = true;
+    root.classList.add("calling");
+    callv.hidden = false;
+    $(".as-h-call").setAttribute("aria-label", "End the voice call");
+    caption.textContent = "";
+    setCall("speaking", "Droners assistant");
+    var hello = lang === "hi-IN" ? "नमस्ते! मैं Droners की असिस्टेंट हूँ। आप किस तरह का FPV शूट प्लान कर रहे हैं?" : "Hi, this is the Droners assistant. What kind of FPV shoot are you planning?";
+    say("bot", hello);
+    speak(hello, listen);
+  }
+  function endCall() {
+    if (!inCall) return;
+    inCall = false;
+    try { rec && rec.abort(); } catch (e) {}
+    if (synth) synth.cancel();
+    root.classList.remove("calling");
+    callv.hidden = true;
+    $(".as-h-call").setAttribute("aria-label", "Start a voice call");
+    setChips(state.chips && state.chips.length ? state.chips : START_CHIPS);
+  }
+  $(".as-end").addEventListener("click", endCall);
+  talk.addEventListener("click", function () { talk.hidden = true; silent = 0; listen(); });
+  root.querySelectorAll(".as-lang button").forEach(function (b) {
+    b.addEventListener("click", function () {
+      lang = b.getAttribute("data-lang");
+      root.querySelectorAll(".as-lang button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+      if (inCall && orb.getAttribute("data-state") === "listening") { try { rec.abort(); } catch (e) {} setTimeout(listen, 150); }
+    });
+  });
+
+  function speak(text, then) {
+    var spoken = text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+    if (/https?:\/\//.test(text)) spoken += lang === "hi-IN" ? " लिंक चैट में है।" : " I've put the link in the chat.";
+    if (!synth || !window.SpeechSynthesisUtterance) { setTimeout(then, 1200); return; }
+    synth.cancel();
+    var u = new SpeechSynthesisUtterance(spoken);
+    var want = /[ऀ-ॿ]/.test(spoken) ? "hi-IN" : lang;
+    u.lang = want;
+    var v = synth.getVoices().filter(function (x) { return x.lang && x.lang.replace("_", "-").toLowerCase() === want.toLowerCase(); })[0];
+    if (v) u.voice = v;
+    u.rate = 1.02;
+    var done = false, fin = function () { if (!done) { done = true; if (inCall) then(); } };
+    u.onend = fin; u.onerror = fin;
+    setTimeout(fin, 2500 + spoken.length * 90);   // some browsers never fire onend
+    synth.speak(u);
+  }
+
+  function listen() {
+    if (!inCall) return;
+    try { rec && rec.abort(); } catch (e) {}
+    rec = new SR();
+    rec.lang = lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+    var finalText = "";
+    setCall("listening", lang === "hi-IN" ? "सुन रही हूँ…" : "Listening…");
+    rec.onresult = function (e) {
+      var s = "";
+      for (var i = e.resultIndex; i < e.results.length; i++) { s += e.results[i][0].transcript; if (e.results[i].isFinal) finalText += e.results[i][0].transcript; }
+      caption.textContent = s;
+    };
+    rec.onerror = function (e) {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        endCall();
+        say("bot", "I couldn't use your microphone. You can type here instead, or I can have the team call you.");
+        setChips(["Request a call back"]);
+      }
+    };
+    rec.onend = function () {
+      if (!inCall) return;
+      var said = finalText.trim();
+      if (!said) {
+        if (++silent >= 2) { setCall("idle", lang === "hi-IN" ? "बोलने के लिए टैप करें" : "Tap to talk when you're ready"); talk.hidden = false; return; }
+        return listen();
+      }
+      silent = 0;
+      caption.textContent = "";
+      say("user", said);
+      setCall("thinking", lang === "hi-IN" ? "सोच रही हूँ…" : "Thinking…");
+      respond(said, true).then(function (r) {
+        if (!inCall) { say("bot", r.text); setChips(r.chips); return; }
+        say("bot", r.text);
+        state.chips = r.chips; save();
+        setCall("speaking", "Droners assistant");
+        speak(r.text, listen);
+      });
+    };
+    try { rec.start(); } catch (e) { setCall("idle", "Tap to talk"); talk.hidden = false; }
+  }
+
+  // ------------------------------------------------------------------ utils
+  function el(tag, cls) { var x = d.createElement(tag); if (cls) x.className = cls; return x; }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function linkify(s) {
+    return s.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g, function (u) {
+      var raw = u.replace(/&amp;/g, "&"), href = raw, label = raw;
+      try { var p = new URL(raw); if (/(^|\.)droners\.in$/.test(p.hostname) || p.hostname === location.hostname) { href = p.pathname + p.hash; label = "droners.in" + p.pathname.replace(/\/$/, ""); } } catch (e) {}
+      var ext = /^https?:/.test(href);
+      return '<a href="' + esc(href) + '"' + (ext ? ' target="_blank" rel="noopener"' : "") + ">" + esc(label) + "</a>";
+    });
+  }
+})();
