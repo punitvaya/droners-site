@@ -523,3 +523,27 @@ nav.top .links a.nav-fpv[aria-current]::after{transform:scaleX(1)}
   .nav-quad svg,nav.top .links a.nav-fpv::after{transition:none}
   nav.top .links a.nav-fpv:hover .nav-quad svg{transform:none}
 }
+
+/* ---------------------------------------------------------------- cinewhoop parts (pilot button + menu) */
+.fpv-quad .plate,.nav-quad .plate{fill:#2b241d;stroke:rgba(255,255,255,.18);stroke-width:.6}
+.fpv-quad .duct,.nav-quad .duct{fill:none;stroke:#fff;stroke-width:1.9}
+.fpv-quad .hub,.nav-quad .hub{fill:#fff}
+.fpv-quad .ring,.nav-quad .ring{display:none}
+/* phones: the menu hides text links, so the whoop stays as a tap-sized icon beside "Get a quote" */
+.nav-t{display:inline}
+@media (max-width:900px){
+  nav.top .links a.nav-fpv{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;padding:0;
+    border:1px solid rgba(255,255,255,.14);border-radius:12px;background:rgba(255,255,255,.04)}
+  nav.top .links a.nav-fpv .nav-t{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  nav.top .links a.nav-fpv::after{display:none}
+  nav.top .links a.nav-fpv[aria-current]{border-color:rgba(240,90,26,.6)}
+  .nav-quad,.nav-quad svg{width:26px;height:26px}
+  nav.top .links{gap:8px}
+  nav.top .wrap{gap:12px}
+  nav.top .links a.nav-fpv,nav.top .links .btn{flex:none;white-space:nowrap}
+}
+@media (max-width:420px){nav.top .wrap{gap:8px}nav.top .links{gap:6px}nav.top .links a.nav-fpv{width:40px;height:40px}nav.top .links .btn{padding:9px 12px;font-size:14px}}
+@media (max-width:370px){nav.top .logo svg{height:25px}nav.top .wrap{gap:6px}nav.top .links a.nav-fpv{width:36px;height:36px}.nav-quad,.nav-quad svg{width:22px;height:22px}nav.top .links .btn{padding:8px 10px;font-size:13.5px}}
+/* tap = full throttle */
+nav.top .links a.nav-fpv:active .pd{opacity:1}
+nav.top .links a.nav-fpv:active .pb{opacity:.3}
