@@ -444,3 +444,54 @@ details summary{color:#fff}
 .as-orb[data-state=thinking] .as-orb-core svg.gog{animation:as-think 1.2s ease-in-out infinite}
 @keyframes as-think{50%{opacity:.5}}
 @media (prefers-reduced-motion:reduce){.as-orb[data-state=thinking] .as-orb-core svg.gog{animation:none}}
+
+/* ---------------------------------------------------------------- pilot button: FPV quad */
+.btn-fpv{position:relative;overflow:hidden;isolation:isolate;gap:10px;padding-left:16px;transition:background .2s,transform .12s,border-color .2s var(--ease-out),box-shadow .25s var(--ease-out)}
+.btn-fpv > span:last-child{position:relative;z-index:2}
+.fpv-quad{position:relative;z-index:2;display:inline-flex;width:28px;height:28px;flex:none;animation:fpv-hover 2.6s ease-in-out infinite alternate}
+.fpv-quad svg{display:block;transition:transform .3s var(--ease-out)}
+.fpv-quad .ring{fill:rgba(255,255,255,.07);stroke:rgba(255,255,255,.32);stroke-width:.8}
+.fpv-quad .pd{fill:rgba(255,255,255,.26);opacity:0;transition:opacity .2s var(--ease-out)}
+.fpv-quad .pb{stroke:#fff;stroke-width:1.7;transform-box:fill-box;transform-origin:center;transition:opacity .2s var(--ease-out)}
+.fpv-quad .cw .pb{animation:fpv-spin .55s linear infinite}
+.fpv-quad .ccw .pb{animation:fpv-spin .55s linear infinite reverse}
+/* speed lines trailing behind the quad */
+.fpv-quad::before{content:"";position:absolute;right:100%;top:7px;width:22px;height:14px;margin-right:-2px;opacity:0;
+  background:linear-gradient(90deg,transparent,rgba(240,90,26,.85)) 0 1px/100% 2px no-repeat,
+             linear-gradient(90deg,transparent,rgba(255,255,255,.7)) 6px 6px/100% 2px no-repeat,
+             linear-gradient(90deg,transparent,rgba(240,90,26,.85)) 2px 11px/100% 2px no-repeat;
+  transform:translateX(6px) scaleX(.4);transform-origin:right center;transition:opacity .2s var(--ease-out),transform .3s var(--ease-out)}
+/* goggles-style lock-on brackets */
+.fpv-hud{position:absolute;inset:5px;z-index:1;pointer-events:none}
+.fpv-hud i{position:absolute;width:9px;height:9px;border:0 solid var(--accent);opacity:0;transform:scale(1.25);transition:opacity .2s var(--ease-out),transform .25s var(--ease-out)}
+.fpv-hud i:nth-child(1){left:0;top:0;border-left-width:2px;border-top-width:2px;transform-origin:0 0}
+.fpv-hud i:nth-child(2){right:0;top:0;border-right-width:2px;border-top-width:2px;transform-origin:100% 0}
+.fpv-hud i:nth-child(3){left:0;bottom:0;border-left-width:2px;border-bottom-width:2px;transform-origin:0 100%}
+.fpv-hud i:nth-child(4){right:0;bottom:0;border-right-width:2px;border-bottom-width:2px;transform-origin:100% 100%}
+/* light sweep, like the sun flaring across the goggles */
+.btn-fpv::after{content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(100deg,transparent 35%,rgba(240,90,26,.20) 50%,transparent 65%);transform:translateX(-110%);transition:transform .6s var(--ease-out)}
+@keyframes fpv-spin{to{transform:rotate(360deg)}}
+@keyframes fpv-hover{from{transform:translateY(1px)}to{transform:translateY(-2px)}}
+/* fly in once when the pilots band scrolls into view */
+.btn-fpv.in .fpv-quad svg{animation:fpv-flyin .8s var(--ease-out) both}
+@keyframes fpv-flyin{from{transform:translate(-46px,10px) rotate(-18deg) scale(.8);opacity:0}60%{opacity:1}to{transform:none;opacity:1}}
+/* full throttle: tapping on a phone */
+.btn-fpv:active .pd{opacity:1}
+.btn-fpv:active .pb{opacity:.25}
+@media (hover:hover) and (pointer:fine){
+  .btn-fpv:hover{border-color:rgba(240,90,26,.55);box-shadow:0 0 0 1px rgba(240,90,26,.18),0 8px 30px -10px rgba(240,90,26,.45)}
+  .btn-fpv:hover .fpv-quad svg{transform:translateX(5px) rotate(-6deg)}
+  .btn-fpv:hover .pd{opacity:1}
+  .btn-fpv:hover .pb{opacity:.25}
+  .btn-fpv:hover .fpv-quad::before{opacity:1;transform:none;animation:fpv-streak .32s linear infinite}
+  .btn-fpv:hover .fpv-hud i{opacity:1;transform:none}
+  .btn-fpv:hover::after{transform:translateX(110%)}
+}
+@keyframes fpv-streak{from{background-position:0 1px,6px 6px,2px 11px}to{background-position:-22px 1px,-16px 6px,-20px 11px}}
+@media (prefers-reduced-motion:reduce){
+  .fpv-quad,.fpv-quad .pb,.btn-fpv.in .fpv-quad svg,.btn-fpv:hover .fpv-quad::before{animation:none}
+  .fpv-quad svg,.btn-fpv::after{transition:none}
+  .btn-fpv:hover .fpv-quad svg{transform:none}
+  .btn-fpv::after{display:none}
+}
