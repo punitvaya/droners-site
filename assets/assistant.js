@@ -329,7 +329,7 @@
         var fd = new FormData();
         fd.append("kind", "client"); fd.append("name", p.name); fd.append("phone", p.phone); fd.append("city", p.city || "Not given");
         fd.append("type", p.type || "Something else"); fd.append("date", p.date); fd.append("message", p.message);
-        return Promise.reject(new Error("no form endpoint")).then(function (r) { return r.ok; }).catch(function () { return false; });
+        return (fd.append("access_key", "009c424f-55ad-4321-9d2c-f57875dab736"), fd.append("subject", "New Droners chat lead"), fetch("https://api.web3forms.com/submit", { method: "POST", body: fd, headers: { Accept: "application/json" } })).then(function (r) { return r.ok; }).catch(function () { return false; });
       });
   }
 
