@@ -109,6 +109,7 @@
     ready = Promise.all([kb, st]).then(function () {
       $(".as-fine").innerHTML = (AI ? "AI assistant. It can make mistakes; the team confirms every detail. " : "") + 'See our <a href="/privacy/">privacy note</a>.';
       var b = KB.business || {}, extra = "";
+      if (b.phone_next && Date.now() >= Date.parse(b.phone_switch)) b.phone = b.phone_next;   // number change date has passed
       if (b.phone) extra += '<a href="tel:' + esc(b.phone.replace(/\s/g, "")) + '">' + I.phone + "Call " + esc(b.phone) + "</a>";
       if (b.whatsapp) extra += '<a href="https://wa.me/' + esc(b.whatsapp) + '">' + I.wa + "WhatsApp</a>";
       $(".as-phone").innerHTML = extra;
